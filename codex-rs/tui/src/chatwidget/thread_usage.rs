@@ -8,6 +8,7 @@ use super::PlanType;
 use super::StatusLineItem;
 use super::TerminalTitleItem;
 use super::ThreadId;
+use super::status_surfaces::StatusSurfaceSelections;
 use crate::status::StatusReport;
 use crate::status::thread_cost_micros;
 use codex_app_server_protocol::ThreadUsage;
@@ -287,7 +288,8 @@ impl ChatWidget {
                             (previous, current) => previous.or(current),
                         };
                     } else {
-                        let mut selected = self.selected_thread_usage();
+                        let mut selected =
+                            self.selected_thread_usage(&self.status_surface_selections());
                         if self.active_status.upgrade().is_some() {
                             selected.credits = !self.has_native_usd_thread_usage();
                             selected.estimated_cost |= self.has_native_usd_thread_usage()
@@ -386,37 +388,31 @@ impl ChatWidget {
             .is_some_and(PlanType::has_native_usd_thread_usage)
     }
 
-    pub(super) fn thread_usage_is_selected(&self) -> bool {
-        let selected = self.selected_thread_usage();
+    fn thread_usage_is_selected(&self) -> bool {
+        self.thread_usage_is_selected_for(&self.status_surface_selections())
+    }
+
+    pub(super) fn thread_usage_is_selected_for(&self, selections: &StatusSurfaceSelections) -> bool {
+        let selected = self.selected_thread_usage(selections);
         selected.credits || selected.estimated_cost
     }
 
-    fn selected_thread_usage(&self) -> SelectedThreadUsage {
+    fn selected_thread_usage(&self, selections: &StatusSurfaceSelections) -> SelectedThreadUsage {
         if self.provider_needs_snapshot() {
             return SelectedThreadUsage {
                 credits: !self.has_native_usd_thread_usage(),
                 estimated_cost: true,
             };
         }
-        let mut selected = SelectedThreadUsage::default();
-        if !self.read_only_history {
-            for item in self.configured_status_line_items() {
-                match item.parse::<StatusLineItem>() {
-                    Ok(StatusLineItem::ThreadCredits) => selected.credits = true,
-                    Ok(StatusLineItem::EstimatedThreadCost) => selected.estimated_cost = true,
-                    Ok(_) | Err(_) => {}
-                }
-            }
+        let status = &selections.status_line_items;
+        let title = &selections.terminal_title_items;
+        SelectedThreadUsage {
+            credits: !self.has_native_usd_thread_usage()
+                && (status.contains(&StatusLineItem::ThreadCredits)
+                    || title.contains(&TerminalTitleItem::ThreadCredits)),
+            estimated_cost: status.contains(&StatusLineItem::EstimatedThreadCost)
+                || title.contains(&TerminalTitleItem::EstimatedThreadCost),
         }
-        for item in self.configured_terminal_title_items() {
-            match item.parse::<TerminalTitleItem>() {
-                Ok(TerminalTitleItem::ThreadCredits) => selected.credits = true,
-                Ok(TerminalTitleItem::EstimatedThreadCost) => selected.estimated_cost = true,
-                Ok(_) | Err(_) => {}
-            }
-        }
-        selected.credits &= !self.has_native_usd_thread_usage();
-        selected
     }
 
     fn schedule_next_thread_usage_settlement(&mut self) {

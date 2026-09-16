@@ -1,0 +1,22 @@
+[package]
+name = "codex"
+# just pack 自动跟随上游。仅当主、次版本相同且这里的补丁号更高时才采用此版本。
+version = "0.180.0"
+description = "Codex CLI with Code Mode host"
+
+[build]
+include = [
+    "launcher.py",
+    "launcher_config.py",
+    "codex.cmd",
+    "codex.sh",
+    "native/codex*",
+]
+
+[commands.codex.windows]
+entry = "codex.cmd"
+runtime = "cmd"
+
+[commands.codex.linux]
+entry = "codex.sh"
+runtime = "sh"

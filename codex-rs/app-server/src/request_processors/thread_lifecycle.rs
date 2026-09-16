@@ -17,6 +17,7 @@ use codex_extension_api::ThreadIdleCause;
 use codex_protocol::config_types::MultiAgentMode;
 use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::SessionSource;
+use codex_protocol::protocol::ThreadHistoryMode;
 use codex_thread_store::ThreadHistoryHead;
 use std::borrow::Cow;
 use tokio::task::JoinSet;
@@ -594,6 +595,7 @@ async fn start_listener(
                     // Track the event before emitting any typed translations
                     // so thread-local state such as raw event opt-in stays
                     // synchronized with the conversation.
+                    observe_token_usage(&conversation, &event);
                     let (raw_events_enabled, terminal_summary) = {
                         let mut thread_state = thread_state.lock().await;
                         thread_state.track_current_turn_event(&event.id, &event.msg);
@@ -1242,11 +1244,9 @@ async fn handle_pending_thread_resume_request(
     } else {
         None
     };
-    let token_usage_turn_id = pending.cold_resume_token_usage_turn_id.or_else(|| {
-        pending
-            .include_turns
-            .then(|| restored_token_usage_turn_id(&pending.history_items, thread.turns.as_slice()))
-    });
+    let token_usage_turn_id = (pending.config_snapshot.history_mode == ThreadHistoryMode::Legacy
+        && pending.include_turns)
+        .then(|| restored_token_usage_turn_id(&pending.history_items, thread.turns.as_slice()));
     if pending.initial_turns_page.is_none() {
         initial_turns_page = None;
     }
@@ -1384,20 +1384,15 @@ async fn handle_pending_thread_resume_request(
             .send_server_notification_to_connections(&[connection_id], notification)
             .await;
     }
-    // Warm metadata-only resumes skip history reconstruction. Cold paginated children can
-    // replay usage using attribution captured before the listener was attached.
-    if let Some(token_usage_turn_id) = token_usage_turn_id {
-        // Rejoining a loaded thread has the same UI contract as a cold resume, but
-        // uses the live conversation state instead of reconstructing a new session.
-        send_thread_token_usage_update_to_connection(
-            outgoing,
-            connection_id,
-            conversation_id,
-            conversation.as_ref(),
-            token_usage_turn_id,
-        )
-        .await;
-    }
+    // Rejoin from the runtime snapshot even if the response excluded historical items.
+    send_thread_token_usage_update_to_connection(
+        outgoing,
+        connection_id,
+        conversation_id,
+        conversation.as_ref(),
+        token_usage_turn_id,
+    )
+    .await;
     if pending.emit_thread_goal_update {
         if let Some(state_db) = pending.thread_goal_state_db {
             send_thread_goal_snapshot_notification(outgoing, conversation_id, &state_db).await;

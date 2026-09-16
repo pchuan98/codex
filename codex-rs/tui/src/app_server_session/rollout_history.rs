@@ -330,43 +330,7 @@ impl AppServerSession {
                 .check_namespace(&self.request_handle, &config.cwd)
                 .await?;
         }
-        let mut launch = super::LaunchOverrides::for_session(&config, self.thread_params_mode());
-        let model = match &model_settings {
-            ResumeModelSettings::Launch { model, .. } => model.as_deref(),
-            ResumeModelSettings::RestoreFromThread
-            | ResumeModelSettings::Navigate
-            | ResumeModelSettings::PreserveExistingThread
-            | ResumeModelSettings::Reconnect
-            | ResumeModelSettings::PreserveSideConversation => None,
-        };
-        // A catalog default or Fast opt-out here would suppress restoration of the saved tier.
-        launch.service_tier = super::launch_overrides::launch_tier(&config.config_layer_stack)
-            .and_then(|tier| {
-                self.request_service_tier(Some(&tier), model, config.features.get(), local_settings)
-            });
-        let mut params = thread_resume_params_from_config(
-            launch,
-            config.clone(),
-            thread_id,
-            self.thread_params_mode(),
-            self.remote_cwd_override.as_deref(),
-            model_settings.clone(),
-            permission_overrides,
-        );
-        if self.thread_params_mode().settings_owner() == ThreadSettingsOwner::Client
-            && matches!(model_settings, ResumeModelSettings::Launch { .. })
-        {
-            params.model_provider = self.explicit_model_provider(&config);
-        }
-        let expected_provider = if self.has_daemon_provider_override() {
-            params.model_provider.clone()
-        } else {
-            None
-        };
-        if self.thread_params_mode().settings_owner() == ThreadSettingsOwner::Client {
-            self.thread_tool_transport()
-                .configure_mcp(&mut params.config);
-        }
+        let local_provider = self.local_resume_provider(&config, &model_settings).await?;
         let paginated = self.history_support == ThreadHistorySupport::Paginated;
         let cached_legacy = paginated
             && self
@@ -383,9 +347,67 @@ impl AppServerSession {
         };
         // Capture the receipt before the resume-time history boundary. Later results are delivered live.
         self.unread_revisions.remove(&thread_id);
-        let metadata = Box::pin(self.thread_read(thread_id, /*include_turns*/ false))
-            .await
-            .ok();
+        let metadata = Box::pin(self.thread_read(thread_id, /*include_turns*/ false)).await;
+        let metadata = if local_provider.is_some() {
+            Some(metadata?)
+        } else {
+            metadata.ok()
+        };
+        let cross_provider = local_provider.filter(|provider| {
+            metadata.as_ref().is_some_and(|thread| {
+                thread.model_provider != *provider
+                    && (model_settings != ResumeModelSettings::Navigate
+                        || thread.status == ThreadStatus::NotLoaded)
+            })
+        });
+
+        let mut launch = super::LaunchOverrides::for_session(&config, self.thread_params_mode());
+        let model = if cross_provider.is_some() {
+            config.model.as_deref()
+        } else if let ResumeModelSettings::Launch { model, .. } = &model_settings {
+            model.as_deref()
+        } else {
+            None
+        };
+        // A catalog default or Fast opt-out here would suppress restoration of the saved tier.
+        launch.service_tier = super::launch_overrides::launch_tier(&config.config_layer_stack)
+            .and_then(|tier| {
+                self.request_service_tier(Some(&tier), model, config.features.get(), local_settings)
+            });
+        let mut params = thread_resume_params_from_config(
+            launch,
+            config.clone(),
+            thread_id,
+            self.thread_params_mode(),
+            self.remote_cwd_override.as_deref(),
+            model_settings.clone(),
+            permission_overrides,
+        );
+        // Keep Navigate's minimal request: switching providers must not replay unrelated
+        // launch flags. An explicit provider also stops the server restoring the old model.
+        if let Some(provider) = cross_provider {
+            params.model_provider = Some(provider);
+            params.model = config.model.clone();
+            if let Some(effort) = &config.model_reasoning_effort {
+                params
+                    .config
+                    .get_or_insert_default()
+                    .insert("model_reasoning_effort".into(), serde_json::json!(effort));
+            }
+        } else if self.thread_params_mode().settings_owner() == ThreadSettingsOwner::Client
+            && matches!(model_settings, ResumeModelSettings::Launch { .. })
+        {
+            params.model_provider = self.explicit_model_provider(&config);
+        }
+        let expected_provider = if self.has_daemon_provider_override() {
+            params.model_provider.clone()
+        } else {
+            None
+        };
+        if self.thread_params_mode().settings_owner() == ThreadSettingsOwner::Client {
+            self.thread_tool_transport()
+                .configure_mcp(&mut params.config);
+        }
         // Launch search is absent from the saved thread. Restore it on cold
         // reconnects and side-chat reopens, leaving other attachments untouched.
         if matches!(

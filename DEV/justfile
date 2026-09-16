@@ -1,0 +1,20 @@
+# Just passes the recipe name and arguments to Python without shell interpolation.
+set windows-shell := ["python", "-B"]
+set shell := ["python3", "-B"]
+set positional-arguments
+
+# 编译 Debug 版 Codex 和 Code Mode host，更新 native 目录
+build:
+    @scripts/build.py
+
+# 运行 Codex Debug 版，或用 just run set 管理配置
+run *arguments:
+    @scripts/build.py
+
+# 生成当前平台的 Debug 包，可指定本次 Siph 包版本
+pack version="":
+    @scripts/build.py
+
+# 发布已打好的包，可指定本次发布版本，例如 just push 0.180.1
+push version="":
+    @scripts/build.py
