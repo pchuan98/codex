@@ -548,6 +548,9 @@ impl SidePaneLayout {
         };
         peer.resize_owned_conversation(area.width);
         peer.sync_owned_transcript(area.width, settings, keymap);
+        if !watch_only {
+            peer.chat_widget.refresh_custom_status_line_if_due();
+        }
         let widget = &peer.chat_widget;
         let view = &mut peer.transcript_view;
         // Keep the live composer's bottom hint row blank on the inactive side.
@@ -564,8 +567,15 @@ impl SidePaneLayout {
             /*priority_hint_rows*/ hint_rows,
         );
         let status = widget.status_line_content().filter(|_| !watch_only);
+        let right = status
+            .filter(|_| widget.dot_room.is_none())
+            .map(|_| widget.custom_context_usage().line());
         let wanted_status = status.map_or(0, |status| {
-            status.height(footer.status_bounds(area.width, available))
+            let bounds = footer.status_bounds(area.width, available);
+            match &right {
+                Some(right) => status.height_with_right(bounds, right),
+                None => status.height(bounds),
+            }
         });
         let footer = footer.allocate(available, wanted_status);
         let above = available - footer.height();
@@ -593,9 +603,10 @@ impl SidePaneLayout {
             height: composer_height,
             ..area
         };
-        frame
-            .buffer
-            .set_style(composer, crate::style::quiet_workspace_style());
+        frame.buffer.set_style(
+            composer,
+            crate::style::quiet_workspace_style().bg(ratatui::style::Color::Reset),
+        );
         let inset = u16::from(composer_height > 1);
         let text_area = Rect::new(
             composer.x.saturating_add(/*rhs*/ 2),
@@ -609,11 +620,16 @@ impl SidePaneLayout {
         }
         WidgetRef::render_ref(&textarea, text_area, frame.buffer);
         if let Some(status) = status {
-            status.render(
-                footer.status_area(area),
-                frame.buffer,
-                StatusLineFocus::Unfocused,
-            );
+            let status_area = footer.status_area(area);
+            match &right {
+                Some(right) => status.render_with_right(
+                    status_area,
+                    frame.buffer,
+                    StatusLineFocus::Unfocused,
+                    right,
+                ),
+                None => status.render(status_area, frame.buffer, StatusLineFocus::Unfocused),
+            }
         }
     }
 }

@@ -433,6 +433,7 @@ mod agents_navigation;
 mod attachment_state;
 mod completion_target;
 pub(super) mod composer_layout;
+mod custom_status_line;
 mod draft_state;
 mod footer_state;
 mod history_search;
@@ -810,6 +811,7 @@ impl ChatComposer {
                 status_line_value: None,
                 labeled_status_line: Default::default(),
                 status_line_area: std::cell::Cell::default(),
+                status_line_right_value: None,
                 status_line_enabled: false,
                 side_conversation_context_label: None,
                 active_agent_label: None,
@@ -4867,10 +4869,9 @@ impl ChatComposer {
             selection.register(status.intersection(buf.area), changed);
             selection.register(footer_rect.intersection(buf.area), changed);
         }
-        let style = draft_prompt_style();
-        let mut block = Block::default().style(style);
+        let mut block = Block::default();
         // Mark the padding without guessing a fill that could hide the terminal's cursor.
-        if style.bg.is_none() && !textarea_rect.is_empty() {
+        if !textarea_rect.is_empty() && draft_prompt_style().bg.is_none() {
             let gray = crate::terminal_palette::best_color((128, 128, 128));
             if gray != Color::Reset {
                 block = block
@@ -4900,7 +4901,6 @@ impl ChatComposer {
                     .skip(first)
                     .collect::<Vec<_>>(),
             )
-            .style(style)
             .render(remote_images_rect, buf);
         }
         if !textarea_rect.is_empty() {

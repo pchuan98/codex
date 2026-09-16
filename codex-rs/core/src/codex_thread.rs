@@ -1263,6 +1263,13 @@ impl CodexThread {
         self.session.token_usage_info().await
     }
 
+    /// Returns the usage restored with its turn from a paginated rollout.
+    pub fn restored_paginated_token_usage(&self) -> Option<(String, TokenUsageInfo)> {
+        self.thread_extension_data()
+            .get::<crate::session::restored_token_usage::RestoredPaginatedTokenUsage>()
+            .map(|snapshot| (snapshot.turn_id.clone(), snapshot.info.clone()))
+    }
+
     /// Records a context fragment without creating a new user turn boundary.
     pub(crate) async fn inject_fragment_without_turn(&self, fragment: impl ContextualUserFragment) {
         let item = ContextualUserFragment::into(fragment);

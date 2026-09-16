@@ -295,6 +295,7 @@ mod realtime_handoff;
 mod realtime_history;
 mod retained_context;
 mod review;
+pub(crate) mod restored_token_usage;
 mod rollout_budget;
 mod rollout_reconstruction;
 mod sampling_interrupt;
@@ -2024,14 +2025,7 @@ impl Session {
                     .await;
                 }
 
-                // Seed usage info from the recorded rollout so UIs can show token counts
-                // immediately on resume/fork.
-                if let Some(info) = Self::last_token_info_from_rollout(&rollout_items) {
-                    let mut state = self.state.lock().await;
-                    state.set_token_info(Some(info));
-                }
-                self.state.lock().await.latest_token_usage_record =
-                    Self::last_token_usage_record_from_rollout(&rollout_items);
+                self.restore_token_usage(&rollout_items).await;
 
                 let thread_id = self.thread_id();
                 let current_settings = self.thread_settings_snapshot().await;
@@ -2070,14 +2064,7 @@ impl Session {
                 self.apply_rollout_reconstruction(&turn_context, &rollout_items)
                     .await;
 
-                // Seed usage info from the recorded rollout so UIs can show token counts
-                // immediately on resume/fork.
-                if let Some(info) = Self::last_token_info_from_rollout(&rollout_items) {
-                    let mut state = self.state.lock().await;
-                    state.set_token_info(Some(info));
-                }
-                self.state.lock().await.latest_token_usage_record =
-                    Self::last_token_usage_record_from_rollout(&rollout_items);
+                self.restore_token_usage(&rollout_items).await;
 
                 let thread_settings_applied =
                     RolloutItem::EventMsg(thread_settings::applied_event(self).await);
@@ -2303,16 +2290,6 @@ impl Session {
 
         let mut state = self.state.lock().await;
         state.set_auto_compact_window_estimated_prefill(tokens);
-    }
-
-    fn last_token_info_from_rollout(rollout_items: &[RolloutItem]) -> Option<TokenUsageInfo> {
-        rollout_items.iter().rev().find_map(|item| match item {
-            RolloutItem::EventMsg {
-                event: EventMsg::TokenCount(ev),
-                ..
-            } => ev.info.clone(),
-            _ => None,
-        })
     }
 
     fn last_token_usage_record_from_rollout(

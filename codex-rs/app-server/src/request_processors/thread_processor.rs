@@ -4232,7 +4232,6 @@ impl ThreadRequestProcessor {
                     &mut permit,
                     app_server_client_name.clone(),
                     app_server_client_version.clone(),
-                    /*cold_resume_history*/ None,
                 )
                 .await?
             {
@@ -4415,7 +4414,6 @@ impl ThreadRequestProcessor {
                     )
                 })?;
 
-            let cold_resume_history = paginated_resume.then(|| thread_history.get_rollout_items());
             // Attach to the resolved child with only the caller's history-paging preferences.
             let attach_params = ThreadResumeParams {
                 thread_id: child_thread_id.to_string(),
@@ -4430,7 +4428,6 @@ impl ThreadRequestProcessor {
                     &mut permit,
                     app_server_client_name,
                     app_server_client_version,
-                    cold_resume_history,
                 )
                 .await?
             {
@@ -4660,6 +4657,15 @@ impl ThreadRequestProcessor {
                 session_configured,
                 ..
             }) => {
+                let legacy_token_usage = if paginated_resume {
+                    None
+                } else {
+                    TokenUsageSnapshot::from_legacy_rollout(response_history.get_rollout_items())
+                };
+                let needs_usage_attribution = legacy_token_usage.is_none();
+                if let Some(snapshot) = legacy_token_usage {
+                    snapshot.remember_restored(&codex_thread);
+                }
                 let ThreadResumeTarget::Client(request_id) = target else {
                     // Observe lifecycle events without attaching a client subscription.
                     self.thread_watch_manager
@@ -4814,19 +4820,15 @@ impl ThreadRequestProcessor {
                 } else {
                     None
                 };
-                let token_usage_turn_id = (include_turns || paginated_resume)
+                let token_usage_turn_id = (!paginated_resume
+                    && needs_usage_attribution
+                    && include_turns)
                     .then(|| {
-                        let turns = if thread.turns.is_empty() {
-                            initial_turns_page
-                                .as_ref()
-                                .map_or(&[][..], |page| page.data.as_slice())
-                        } else {
-                            thread.turns.as_slice()
-                        };
-                        restored_token_usage_turn_id(response_history.get_rollout_items(), turns)
-                    })
-                    .filter(|turn_id| !turn_id.is_empty())
-                    .filter(|_| !paginated_resume || thread.forked_from_id.is_none());
+                        restored_token_usage_turn_id(
+                            response_history.get_rollout_items(),
+                            thread.turns.as_slice(),
+                        )
+                    });
                 if redact_resume_payloads {
                     redact_thread_resume_payloads(&mut thread.turns);
                     if let Some(initial_turns_page) = initial_turns_page.as_mut() {
@@ -4863,21 +4865,15 @@ impl ThreadRequestProcessor {
                 self.outgoing
                     .send_response_with_thread_originator(request_id, response, thread_originator)
                     .await;
-                // `excludeTurns` is explicitly the cheap resume path, so avoid
-                // rebuilding history only to attribute a replayed usage update.
-                if let Some(token_usage_turn_id) = token_usage_turn_id {
-                    // The client needs restored usage before it starts another turn.
-                    // Sending after the response preserves JSON-RPC request ordering while
-                    // still filling the status line before the next turn lifecycle begins.
-                    send_thread_token_usage_update_to_connection(
-                        &self.outgoing,
-                        connection_id,
-                        thread_id,
-                        codex_thread.as_ref(),
-                        token_usage_turn_id,
-                    )
-                    .await;
-                }
+                // Replay usage after the response, including for metadata-only attachments.
+                send_thread_token_usage_update_to_connection(
+                    &self.outgoing,
+                    connection_id,
+                    thread_id,
+                    codex_thread.as_ref(),
+                    token_usage_turn_id,
+                )
+                .await;
                 self.thread_goal_processor
                     .emit_resume_goal_snapshot(thread_id)
                     .await;
@@ -4945,7 +4941,6 @@ impl ThreadRequestProcessor {
         permit: &mut ResumePermit<'_>,
         app_server_client_name: Option<String>,
         app_server_client_version: Option<String>,
-        cold_resume_history: Option<&[RolloutItem]>,
     ) -> Result<RunningThreadResumeResult, JSONRPCErrorError> {
         let running_thread = if params.history.is_some() {
             if let Ok(existing_thread_id) = ThreadId::from_string(&params.thread_id)
@@ -5194,20 +5189,6 @@ impl ThreadRequestProcessor {
             } else {
                 None
             };
-            let cold_resume_token_usage_turn_id = cold_resume_history
-                .map(|history| {
-                    let turns = paginated_turns
-                        .as_deref()
-                        .filter(|turns| !turns.is_empty())
-                        .unwrap_or_else(|| {
-                            paginated_initial_turns_page
-                                .as_ref()
-                                .map_or(&[][..], |page| page.data.as_slice())
-                        });
-                    restored_token_usage_turn_id(history, turns)
-                })
-                .filter(|turn_id| !turn_id.is_empty())
-                .filter(|_| !paginated_resume || thread_summary.forked_from_id.is_none());
             let paginated_initial_turns_page_with_active_slot = if paginated_resume {
                 match params.initial_turns_page.as_ref() {
                     Some(params)
@@ -5236,7 +5217,6 @@ impl ThreadRequestProcessor {
                 request: Box::new(crate::thread_state::PendingThreadResumeRequest {
                     request_id: request_id.clone(),
                     history_items,
-                    cold_resume_token_usage_turn_id,
                     config_snapshot,
                     instruction_sources,
                     thread_summary,
@@ -6004,9 +5984,16 @@ impl ThreadRequestProcessor {
         } else {
             Vec::new()
         };
-        let ephemeral_token_usage_turn_id = (ephemeral && include_turns)
+        let legacy_token_usage = if paginated_source {
+            None
+        } else {
+            TokenUsageSnapshot::from_legacy_rollout(&history_items)
+        };
+        let needs_usage_attribution = !paginated_source && legacy_token_usage.is_none();
+        let ephemeral_token_usage_turn_id = (needs_usage_attribution && ephemeral && include_turns)
             .then(|| restored_token_usage_turn_id(&history_items, ephemeral_turns.as_slice()));
-        let token_usage_history_items = paginated_source.then(|| Arc::clone(&history_items));
+        let inherited_token_usage_turn_id = needs_usage_attribution
+            .then(|| restored_token_usage_turn_id(&history_items, &[]));
         let inherited_project_id = source_thread.project_id.clone();
         let reserved_thread_id = if options.config.ephemeral {
             None
@@ -6074,6 +6061,9 @@ impl ThreadRequestProcessor {
             }
         };
 
+        if let Some(snapshot) = legacy_token_usage {
+            snapshot.remember_restored(&forked_thread);
+        }
         if let Some(settings) = inherited_settings {
             // Construct the restore future off the fork handler's stack
             Box::pin(async { Box::pin(forked_thread.restore_thread_settings(*settings)).await })
@@ -6149,7 +6139,7 @@ impl ThreadRequestProcessor {
 
         // Persistent forks materialize their own rollout immediately. Ephemeral forks stay
         // pathless, so their visible history is projected before the source history is consumed.
-        let (mut thread, mut token_usage_turn_id) = if session_configured.rollout_path.is_some() {
+        let (mut thread, token_usage_turn_id) = if session_configured.rollout_path.is_some() {
             let stored_thread = self
                 .read_stored_thread_for_new_fork(thread_id, include_turns && !paginated_source)
                 .await?;
@@ -6165,12 +6155,11 @@ impl ThreadRequestProcessor {
                     /*active_turn*/ None,
                 );
             }
-            let token_usage_turn_id = include_turns.then(|| {
+            let token_usage_turn_id = (needs_usage_attribution && include_turns).then(|| {
                 restored_token_usage_turn_id(
                     history
                         .as_ref()
                         .map(|history| history.items.as_slice())
-                        .or_else(|| token_usage_history_items.as_deref().map(Vec::as_slice))
                         .unwrap_or(&[]),
                     thread.turns.as_slice(),
                 )
@@ -6185,15 +6174,10 @@ impl ThreadRequestProcessor {
         };
         if paginated_source && include_turns {
             thread.turns = self.paginated_thread_full_turns(thread_id).await?;
-            token_usage_turn_id = Some(restored_token_usage_turn_id(
-                token_usage_history_items
-                    .as_deref()
-                    .map_or(&[], Vec::as_slice),
-                thread.turns.as_slice(),
-            ));
         }
-        let token_usage_turn_id =
-            token_usage_turn_id.filter(|id| thread.turns.iter().any(|turn| turn.id == *id));
+        let token_usage_turn_id = token_usage_turn_id
+            .filter(|id| thread.turns.iter().any(|turn| turn.id == *id))
+            .or(inherited_token_usage_turn_id);
         if let Some(name) = source_thread_name {
             set_thread_name_from_title(&mut thread, name);
         }
@@ -6250,20 +6234,15 @@ impl ThreadRequestProcessor {
         self.outgoing
             .send_response_with_thread_originator(request_id, response, thread_originator)
             .await;
-        // `excludeTurns` is the cheap fork path, so skip restored usage replay
-        // instead of rebuilding history only to attribute a historical update.
-        if let Some(token_usage_turn_id) = token_usage_turn_id {
-            // Mirror the resume contract for forks: the new thread is usable as soon
-            // as the response arrives, so restored usage must follow immediately.
-            send_thread_token_usage_update_to_connection(
-                &self.outgoing,
-                connection_id,
-                thread_id,
-                forked_thread.as_ref(),
-                token_usage_turn_id,
-            )
-            .await;
-        }
+        // Mirror resume ordering so metadata-only forks also receive restored usage.
+        send_thread_token_usage_update_to_connection(
+            &self.outgoing,
+            connection_id,
+            thread_id,
+            forked_thread.as_ref(),
+            token_usage_turn_id,
+        )
+        .await;
 
         if !attach_to_source {
             self.outgoing

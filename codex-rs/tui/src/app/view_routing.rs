@@ -62,6 +62,9 @@ impl App {
         notification: ServerNotification,
     ) {
         if matches!(notification, ServerNotification::ThreadReverted(_)) {
+            if let Some(view) = self.thread_views.get_mut(key) {
+                view.chat_widget.set_token_info(None);
+            }
             self.note_thread_stream_gap(key);
             return;
         }

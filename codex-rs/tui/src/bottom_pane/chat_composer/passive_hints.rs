@@ -16,8 +16,6 @@ use ratatui::style::Styled;
 // Declaration order is the reading order within each side.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
-    Agents,
-    Shortcuts,
     Action,
     Interrupt,
     Side,
@@ -40,16 +38,11 @@ impl Kind {
     }
 
     fn left(self) -> bool {
-        matches!(
-            self,
-            Agents | Shortcuts | Action | Interrupt | Side | SideNav
-        )
+        matches!(self, Action | Interrupt | Side | SideNav)
     }
 
     fn row(self, two_rows: bool) -> usize {
-        usize::from(
-            two_rows && !self.is_input_mode() && !matches!(self, Agents | Shortcuts | SideNav),
-        )
+        usize::from(two_rows && !self.is_input_mode() && self != SideNav)
     }
 }
 
@@ -144,30 +137,21 @@ impl Hints {
 
     fn fit(&mut self, width: usize, two: bool) -> [Row; 2] {
         let mut p = self.placement(two);
-        for (kind, form) in [
-            (Shortcuts, None),
-            (Plan, Some(1)),
-            (Warning, Some(1)),
-            (Ide, Some(1)),
-            (Action, Some(1)),
-            (Warning, Some(2)),
-            (Agents, None),
-        ] {
+        for (kind, form) in [(Plan, 1), (Warning, 1), (Ide, 1), (Action, 1), (Warning, 2)] {
             if p[kind.row(two)].width() <= width {
                 continue;
             }
             let Some(label) = self.labels.iter_mut().find(|label| label.kind == kind) else {
                 continue;
             };
-            if let Some(i) = form
-                && label
-                    .forms
-                    .get(i)
-                    .is_none_or(|(cells, _)| *cells >= label.width())
+            if label
+                .forms
+                .get(form)
+                .is_none_or(|(cells, _)| *cells >= label.width())
             {
                 continue;
             }
-            label.selected = form;
+            label.selected = Some(form);
             p = self.placement(two);
         }
         let overflow = p.map(|row| row.width() > width);
@@ -182,7 +166,7 @@ impl Hints {
         }
         for kind in [
             Action, Side, Shell, Vim, Plan, Interrupt, Goal, Ide, Warning, Context, SideNav,
-            AgentName, Agents, Shortcuts,
+            AgentName,
         ] {
             if !overflow[kind.row(two)] {
                 continue;
@@ -337,15 +321,6 @@ impl ChatComposer {
         }
         if can_navigate && !self.is_in_paste_burst() {
             let empty = mode == FooterMode::ComposerEmpty;
-            if empty && self.agents_navigation_available() {
-                hints.add(
-                    Agents,
-                    [shortcut(
-                        key_hint::plain(KeyCode::Left).into(),
-                        " for agents",
-                    )],
-                );
-            }
             let escape = KeyEvent::from(KeyCode::Esc);
             if let Some(key) = options.stream_interrupt_key
                 && !(matches!(key, key_hint::ShortcutHint::Single(binding) if binding.parts().0 == KeyCode::Esc)
@@ -361,8 +336,6 @@ impl ChatComposer {
                     if empty { Action } else { Interrupt },
                     [shortcut(key, label)],
                 );
-            } else if empty && let Some(key) = self.footer.toggle_shortcuts_key {
-                hints.add(Shortcuts, [shortcut(key, " for shortcuts")]);
             }
         }
         let show_warning = self.show_warning_notice(options);

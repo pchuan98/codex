@@ -608,6 +608,8 @@ use crate::thread_state::PendingThreadUnloads;
 use crate::thread_state::ThreadListenerCommand;
 use crate::thread_state::ThreadState;
 use crate::thread_state::ThreadStateManager;
+use token_usage_replay::TokenUsageSnapshot;
+use token_usage_replay::observe_token_usage;
 use token_usage_replay::restored_token_usage_turn_id;
 use token_usage_replay::send_thread_token_usage_update_to_connection;
 
@@ -753,6 +755,10 @@ pub(crate) use self::thread_lifecycle::populate_thread_turns_from_history;
 pub(crate) use self::thread_summary::thread_settings_updated_notification;
 
 pub(crate) fn build_legacy_api_turns_from_rollout_items(items: &[RolloutItem]) -> Vec<Turn> {
+    legacy_api_history_builder(items).finish()
+}
+
+fn legacy_api_history_builder(items: &[RolloutItem]) -> ThreadHistoryBuilder {
     let mut builder = ThreadHistoryBuilder::new();
     for item in items {
         if let Some(item) =
@@ -761,5 +767,5 @@ pub(crate) fn build_legacy_api_turns_from_rollout_items(items: &[RolloutItem]) -
             builder.handle_rollout_item(item.as_ref());
         }
     }
-    builder.finish()
+    builder
 }

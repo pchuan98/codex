@@ -70,12 +70,13 @@ pub(crate) fn render_with_copy_sources(
     );
     let directives = InlineDirectives::new(input, options);
     let math = MathMarkdown::new(&directives.markdown, options, width);
-    let parser = Parser::new_ext(&math.markdown, options);
+    let emphasis = super::cjk_emphasis::CjkEmphasis::new(&math.markdown, options);
+    let parser = Parser::new_ext(&emphasis.markdown, options);
     let has_reference_link_definition = parser.reference_definitions().iter().next().is_some();
     let parser = TopLevelBlockTracker {
         iter: DecodedTextMerge::new(super::source_tables::preserve(
             input,
-            directives.events(math.events(parser.into_offset_iter()), cwd),
+            directives.events(math.events(emphasis.events(parser.into_offset_iter())), cwd),
         )),
         depth: 0,
         block_count: 0,

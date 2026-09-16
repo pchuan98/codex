@@ -1,4 +1,4 @@
-//! Availability of the empty-prompt agents shortcut and its footer hint.
+//! Availability of the empty-prompt agents shortcut.
 //!
 //! Draft contents, transient input surfaces, and explicit editor remaps take precedence.
 

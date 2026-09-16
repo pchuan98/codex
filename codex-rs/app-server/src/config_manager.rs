@@ -60,6 +60,10 @@ use tracing::warn;
 #[path = "application_network.rs"]
 pub(crate) mod application_network;
 
+#[path = "resume_provider.rs"]
+mod resume_provider;
+use resume_provider::ResumeProviderPolicy;
+
 /// Shared app-server entry point for loading effective Codex configuration.
 #[derive(Clone)]
 pub(crate) struct ConfigManager {
@@ -72,6 +76,7 @@ pub(crate) struct ConfigManager {
     loader_overrides: LoaderOverrides,
     strict_config: bool,
     device_url: Arc<OnceLock<Option<String>>>,
+    resume_provider_policy: ResumeProviderPolicy,
     cloud_config_bundle: Arc<RwLock<CloudConfigBundleLoader>>,
     arg0_paths: Arg0DispatchPaths,
     mcp_launch_cwds: Arc<McpLaunchCwds>,
@@ -146,6 +151,7 @@ impl ConfigManager {
             loader_overrides,
             strict_config,
             device_url: Arc::default(),
+            resume_provider_policy: ResumeProviderPolicy::Saved,
             cloud_config_bundle: Arc::new(RwLock::new(cloud_config_bundle)),
             arg0_paths,
             mcp_launch_cwds: Arc::default(),
@@ -729,8 +735,15 @@ impl ConfigManager {
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_owned)
         });
-        if let Some(saved) = saved_provider {
-            typesafe_overrides.model_provider = Some(saved.to_owned());
+        let resume_provider = self
+            .resolve_resume_provider(
+                saved_provider,
+                requested_provider.as_deref(),
+                typesafe_overrides.cwd.as_deref().or(cwd.as_deref()),
+            )
+            .await?;
+        if let Some(provider) = resume_provider {
+            typesafe_overrides.model_provider = Some(provider.to_owned());
         }
         self.load_with_validation(
             &self.current_cli_overrides(),
@@ -743,14 +756,18 @@ impl ConfigManager {
                     .or(saved_provider)
                     .or(config.model_provider.as_deref())
                     .unwrap_or("openai");
-                // Validate the saved route even when a client sends a provider override.
-                for provider in [
-                    saved_provider.unwrap_or(requested_provider),
-                    requested_provider,
-                ] {
-                    validate_provider_selection(config, layers, provider)?;
-                }
                 if let Some(saved) = saved_provider
+                    && saved != requested_provider
+                {
+                    if resume_provider == Some(saved) {
+                        validate_provider_selection(config, layers, saved)?;
+                    } else {
+                        // A local provider switch still checks policy for the historical route.
+                        validate_provider_policy(layers, saved)?;
+                    }
+                }
+                validate_provider_selection(config, layers, requested_provider)?;
+                if let Some(saved) = resume_provider
                     && saved != requested_provider
                 {
                     return Err(std::io::Error::new(
@@ -1090,18 +1107,7 @@ fn validate_provider_selection(
     layers: &ConfigLayerStack,
     provider: &str,
 ) -> std::io::Result<()> {
-    if let Some(required) = layers.required_model_provider()
-        && required != provider
-    {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::PermissionDenied,
-            ModelProviderError::ModelProviderPolicyConflict {
-                model_provider: provider.to_owned(),
-                required_model_provider: required.to_owned(),
-            },
-        ));
-    }
-    layers.requirements_toml().check_model_provider(provider)?;
+    validate_provider_policy(layers, provider)?;
     if !config.model_providers.contains_key(provider)
         && !built_in_model_providers(config.openai_base_url.clone()).contains_key(provider)
     {
@@ -1113,6 +1119,21 @@ fn validate_provider_selection(
         ));
     }
     Ok(())
+}
+
+fn validate_provider_policy(layers: &ConfigLayerStack, provider: &str) -> std::io::Result<()> {
+    if let Some(required) = layers.required_model_provider()
+        && required != provider
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            ModelProviderError::ModelProviderPolicyConflict {
+                model_provider: provider.to_owned(),
+                required_model_provider: required.to_owned(),
+            },
+        ));
+    }
+    layers.requirements_toml().check_model_provider(provider)
 }
 
 #[cfg(test)]

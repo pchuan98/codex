@@ -80,6 +80,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use unicode_segmentation::UnicodeSegmentation;
 
+mod cjk_emphasis;
 mod inline_directives;
 mod list_spacing;
 mod local_links;
@@ -505,9 +506,10 @@ pub(crate) fn render_markdown_lines_with_list_spacing(
     options.insert(Options::ENABLE_TABLES);
     options.set(Options::ENABLE_TASKLISTS, preferences::current().lists);
     let math = math::MathMarkdown::new(input, options, width);
+    let emphasis = cjk_emphasis::CjkEmphasis::new(&math.markdown, options);
     let parser = DecodedTextMerge::new(source_tables::preserve(
         input,
-        math.events(Parser::new_ext(&math.markdown, options).into_offset_iter()),
+        math.events(emphasis.events(Parser::new_ext(&emphasis.markdown, options).into_offset_iter())),
     ));
     let mut w = Writer::new(input, width, cwd, is_hidden_link_destination);
     w.list_spacing = list_spacing;

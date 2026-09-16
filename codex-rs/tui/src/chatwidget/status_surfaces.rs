@@ -108,15 +108,16 @@ pub(super) struct CachedProjectRootName {
 
 impl ChatWidget {
     fn status_surface_selections(&self) -> StatusSurfaceSelections {
-        let (status_line_items, invalid_status_line_items) = self.status_line_items_with_invalids();
-        let (terminal_title_items, invalid_terminal_title_items) =
+        let (mut terminal_title_items, invalid_terminal_title_items) =
             self.terminal_title_items_with_invalids();
-        let mut status_line_items = status_line_items;
-        let mut terminal_title_items = terminal_title_items;
-        if self.dot_room.is_some() {
-            status_line_items.retain(|item| visible_in_dot(item.preview_item()));
+        let (status_line_items, invalid_status_line_items) = if self.dot_room.is_some() {
+            let (mut items, invalid) = self.status_line_items_with_invalids();
+            items.retain(|item| visible_in_dot(item.preview_item()));
             terminal_title_items.retain(|item| item.preview_item().is_none_or(visible_in_dot));
-        }
+            (items, invalid)
+        } else {
+            Default::default()
+        };
         StatusSurfaceSelections {
             status_line_items,
             invalid_status_line_items,
@@ -212,20 +213,20 @@ impl ChatWidget {
         if self.refresh_provider_footer() {
             return;
         }
-        let enabled = !selections.status_line_items.is_empty();
-        self.bottom_pane.set_status_line_enabled(enabled);
-        if !enabled {
-            self.set_status_line(/*status_line*/ None);
+        if self.dot_room.is_none() {
+            self.refresh_custom_status_line();
             return;
         }
 
+        self.bottom_pane
+            .set_status_line_enabled(!selections.status_line_items.is_empty());
+        self.bottom_pane.set_status_line_right(/*status_line*/ None);
         let mut segments = Vec::new();
-        for item in &selections.status_line_items {
-            if let Some(value) = self.status_line_value_for_item(*item) {
-                segments.push((*item, value));
+        for &item in &selections.status_line_items {
+            if let Some(value) = self.status_line_value_for_item(item) {
+                segments.push((item, value));
             }
         }
-
         let line = status_line_from_segments(
             segments,
             self.local_settings.tui.status_line_use_colors,

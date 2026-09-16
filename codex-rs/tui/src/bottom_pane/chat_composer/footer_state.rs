@@ -10,7 +10,6 @@
 //! Warning notices use the passive hint row, including while typing, and yield to input controls.
 //! Only the two base composer modes opt into fresh-thread decoration; queries and help do not.
 //! Shortcut help occupies the space above the composer and keeps its close hint on the final row.
-//! Passive transcript hints retain the shortcuts entry when it fits beside the complete hint.
 
 use std::time::Instant;
 
@@ -28,7 +27,6 @@ use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Styled;
 use ratatui::text::Line;
 use ratatui::text::Text;
 use ratatui::widgets::Paragraph;
@@ -40,7 +38,6 @@ use crate::bottom_pane::footer::GoalStatusIndicator;
 use crate::key_hint::KeyBinding;
 use crate::key_hint::KeyBindingListExt;
 use crate::key_hint::ShortcutHint;
-use crate::style::secondary_text_style;
 use std::time::Duration;
 
 /// Resolved rectangles shared by painting and cursor placement, without retained layout state.
@@ -103,8 +100,9 @@ pub(crate) struct ComposerRenderOptions<'a> {
 
 impl super::ChatComposer {
     pub(super) fn footer_props(&self) -> FooterProps {
+        let mode = self.footer_mode();
         FooterProps {
-            mode: self.footer_mode(),
+            mode,
             esc_backtrack_hint: self.footer.esc_backtrack_hint,
             is_task_running: self.is_task_running,
             queue_submissions: self.queue_submissions,
@@ -113,10 +111,12 @@ impl super::ChatComposer {
             status_line_value: self.footer.status_line_value.clone(),
             status_line_enabled: self.footer.status_line_enabled,
             key_hints: FooterKeyHints {
-                agents: self
-                    .agents_navigation_available()
-                    .then_some(key_hint::plain(KeyCode::Left).into()),
-                toggle_shortcuts: self.footer.toggle_shortcuts_key,
+                agents: None,
+                toggle_shortcuts: if matches!(mode, FooterMode::ShortcutOverlay(_)) {
+                    self.footer.toggle_shortcuts_key
+                } else {
+                    None
+                },
                 shortcut_guide: self.footer.shortcut_guide_keys,
                 queue: self.footer.queue_key.filter(|_| !self.persistent_turn),
                 insert_newline: self.footer.insert_newline_key,
@@ -352,23 +352,6 @@ impl super::ChatComposer {
         {
             *line = flash.line.clone();
         }
-        if !footer.is_interactive
-            && !self.footer.flash_visible()
-            && self.footer_mode() == FooterMode::ComposerEmpty
-            && !self.is_in_paste_burst()
-            && let Some(key) = self.footer.toggle_shortcuts_key
-            && let Some(line) = text.lines.last_mut()
-        {
-            let mut shortcuts = Line::default();
-            if line.width() > 0 {
-                shortcuts.push_span(" · ".set_style(secondary_text_style()));
-            }
-            shortcuts.extend(key.spans());
-            shortcuts.push_span(" shortcuts".set_style(secondary_text_style()));
-            if line.width() + shortcuts.width() <= usize::from(hint_area.width) {
-                line.extend(shortcuts.spans);
-            }
-        }
         if self.footer.status_line_enabled
             && let Some(mode) = self.mode_indicator_line(/*show_cycle_hint*/ false)
             && let Some(row) = text
@@ -413,6 +396,7 @@ pub(super) struct FooterState {
     pub(super) status_line_value: Option<StatusLine>,
     pub(super) labeled_status_line: std::cell::RefCell<Option<StatusLine>>,
     pub(super) status_line_area: std::cell::Cell<Rect>,
+    pub(super) status_line_right_value: Option<Line<'static>>,
     pub(super) status_line_enabled: bool,
     pub(super) side_conversation_context_label: Option<String>,
     pub(super) active_agent_label: Option<String>,
