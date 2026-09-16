@@ -16,6 +16,10 @@ pub struct InitialApprovalPreset {
 #[derive(Parser, Clone, Debug)]
 #[command(version)]
 pub struct Cli {
+    /// Internal default supplied by the paired CPA launcher, before any user flags.
+    #[arg(long, hide = true)]
+    pub cpa_provider: bool,
+
     /// Internal: launching CLI that handles daemon updates after the TUI exits.
     #[clap(skip)]
     pub daemon_cli_executable: Option<AbsolutePathBuf>,

@@ -74,6 +74,7 @@ pub(super) async fn run_main_inner(
     mut explicit_remote_endpoint: Option<RemoteAppServerEndpoint>,
     motion_ready: impl std::future::Future<Output = std::io::Result<crate::motion::MotionMode>>,
 ) -> std::io::Result<AppExitInfo> {
+    let startup_clock = std::time::Instant::now();
     cli.cloud
         .validate(
             &cli.shared,
@@ -521,6 +522,7 @@ pub(super) async fn run_main_inner(
         screen,
     )?;
 
+    let draft_ms = startup_clock.elapsed().as_millis();
     let default_daemon = if implicit_connection && reuse_implicit_local_daemon {
         startup_draft
             .run_until(maybe_probe_default_daemon_socket(&codex_home))
@@ -1204,6 +1206,11 @@ pub(super) async fn run_main_inner(
         .with(otel_tracing_layer)
         .with(tracing_subscriber::filter::filter_fn(safe_to_log))
         .try_init();
+    tracing::info!(
+        %draft_ms,
+        elapsed_ms = %startup_clock.elapsed().as_millis(),
+        "tui startup configuration loaded"
+    );
     if let Some(err) = text_log_error {
         tracing::warn!("Could not open the configured TUI text log: {err}");
     }

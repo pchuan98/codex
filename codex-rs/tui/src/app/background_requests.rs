@@ -396,6 +396,9 @@ impl App {
         let request_handle = app_server.request_handle();
         let app_event_tx = self.chat_widget.event_sender().clone();
         let cwd = self.chat_widget.session_cwd().clone();
+        if self.pending_startup_thread_start && app_server.uses_embedded_app_server() {
+            self.chat_widget.startup_skills_cwd = Some(cwd.clone());
+        }
         tokio::spawn(async move {
             let request_id = RequestId::String(format!("startup-skills-list-{}", Uuid::new_v4()));
             let result = fetch_skills_list(

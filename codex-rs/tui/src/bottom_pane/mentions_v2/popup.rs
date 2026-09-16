@@ -59,6 +59,7 @@ impl Popup {
         }
         self.query = query.to_string();
         self.file_search.set_query(query);
+        self.state = ScrollState::new();
         self.refresh_rows();
     }
 
@@ -130,7 +131,6 @@ impl WidgetRef for Popup {
 #[derive(Default)]
 struct FileSearch {
     pending_query: String,
-    display_query: String,
     waiting: bool,
     matches: Vec<FileMatch>,
 }
@@ -139,12 +139,12 @@ impl FileSearch {
     fn set_query(&mut self, query: &str) {
         if query.is_empty() {
             self.pending_query.clear();
-            self.display_query.clear();
             self.waiting = false;
             self.matches.clear();
         } else if query != self.pending_query {
             self.pending_query = query.to_string();
             self.waiting = true;
+            self.matches.clear();
         }
     }
 
@@ -153,8 +153,7 @@ impl FileSearch {
             return;
         }
 
-        self.display_query = query.to_string();
-        self.matches = matches.into_iter().take(MAX_POPUP_ROWS).collect();
+        self.matches = matches;
         self.waiting = false;
     }
 

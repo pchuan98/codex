@@ -23,6 +23,7 @@ pub(crate) mod provider_selection;
 mod provider_selection_tests;
 mod read_state;
 mod realtime;
+mod resume_provider;
 mod rollout_history;
 pub(crate) use read_state::unread_revision;
 pub(crate) use rollout_history::PreparedNavigation;
@@ -1174,6 +1175,7 @@ impl AppServerSession {
         });
         let cwd = config.cwd.clone();
         async move {
+            let started = std::time::Instant::now();
             let mut catalog = models::startup_list(
                 mode,
                 handle,
@@ -1186,6 +1188,7 @@ impl AppServerSession {
             .map_err(|err| {
                 bootstrap_request_error("model/list failed during TUI bootstrap", err)
             })?;
+            tracing::info!(duration_ms = %started.elapsed().as_millis(), "tui startup model list");
             if let Some((id, definition)) = local {
                 catalog.provider = Some(id);
                 catalog.definition = definition;

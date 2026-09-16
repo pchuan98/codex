@@ -5,6 +5,7 @@ use std::cell::Cell;
 use std::cell::RefCell;
 use std::future::Future;
 use std::io::Write;
+use std::time::Instant;
 
 use crate::bottom_pane::ChatComposer;
 use crate::bottom_pane::ComposerDraftSnapshot;
@@ -18,6 +19,8 @@ tokio::task_local! {
 struct StartupRecovery {
     draft: RefCell<Option<RecoveryDraft>>,
     migration_hint: Cell<Option<String>>,
+    started_at: Cell<Option<Instant>>,
+    confirmed_at: Cell<Option<Instant>>,
 }
 
 struct RecoveryDraft {
@@ -34,7 +37,28 @@ enum RecoveryStage {
 
 /// Keep recovery isolated to this startup, including futures polled during initialization.
 pub(crate) async fn scope<F: Future>(future: F) -> F::Output {
-    RECOVERY.scope(StartupRecovery::default(), future).await
+    let state = StartupRecovery::default();
+    state.started_at.set(Some(Instant::now()));
+    RECOVERY.scope(state, future).await
+}
+
+pub(crate) fn record_confirmation() {
+    let _ = RECOVERY.try_with(|state| state.confirmed_at.set(Some(Instant::now())));
+}
+
+/// Report the first successful handoff only. Later thread switches use the same input path.
+pub(crate) fn record_ready(confirmed: bool) {
+    let _ = RECOVERY.try_with(|state| {
+        if let Some(start) = state.started_at.take() {
+            let queued_ms = state.confirmed_at.take().filter(|_| confirmed)
+                .map(|time| time.elapsed().as_millis());
+            tracing::info!(
+                duration_ms = %start.elapsed().as_millis(),
+                ?queued_ms,
+                "tui startup input ready"
+            );
+        }
+    });
 }
 
 pub(crate) fn remember_migration_hint(hint: String) {

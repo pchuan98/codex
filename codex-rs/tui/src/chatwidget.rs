@@ -265,6 +265,8 @@ mod dynamic_activity;
 mod empty_state_policy;
 pub(crate) use self::connectors::ConnectorScopeGeneration;
 use self::connectors::ConnectorsState;
+mod custom_status_line;
+use self::custom_status_line::CustomStatusLineState;
 mod exec_state;
 use self::exec_state::RunningCommand;
 use self::exec_state::UnifiedExecProcessSummary;
@@ -611,6 +613,7 @@ pub(crate) struct ChatWidget {
     session_header: SessionHeader,
     pub(crate) initial_user_message: Option<UserMessage>,
     status_account_display: Option<StatusAccountDisplay>,
+    custom_status_line: CustomStatusLineState,
     pub(crate) remote_connection: Option<RemoteConnectionStatus>,
     pub(crate) app_server_path_convention: Option<PathConvention>,
     pub(crate) statusline_feature_enabled: bool,
@@ -685,6 +688,8 @@ pub(crate) struct ChatWidget {
     pending_collab_spawn_requests: HashMap<String, multi_agents::SpawnRequestSummary>,
     suppressed_exec_calls: HashSet<String>,
     skills_all: Vec<SkillMetadata>,
+    // The first embedded thread can reuse the forced background load for this exact cwd.
+    pub(crate) startup_skills_cwd: Option<PathUri>,
     skills_initial_state: Option<HashMap<PathUri, bool>>,
     last_unified_wait: Option<UnifiedExecWaitState>,
     unified_exec_wait_streak: Option<UnifiedExecWaitStreak>,
@@ -1259,6 +1264,7 @@ impl ChatWidget {
                 self.bottom_pane
                     .set_context_window(/*percent*/ None, /*used_tokens*/ None);
                 self.token_info = None;
+                self.refresh_custom_status_line();
             }
         }
     }
@@ -1270,6 +1276,7 @@ impl ChatWidget {
         let used_tokens = self.context_used_tokens(&info, percent.is_some());
         self.bottom_pane.set_context_window(percent, used_tokens);
         self.token_info = Some(info);
+        self.refresh_custom_status_line();
     }
 
     fn context_remaining_percent(&self, info: &TokenUsageInfo) -> Option<i64> {
@@ -1296,6 +1303,7 @@ impl ChatWidget {
                     self.bottom_pane
                         .set_context_window(/*percent*/ None, /*used_tokens*/ None);
                     self.token_info = None;
+                    self.refresh_custom_status_line();
                 }
             }
         }
@@ -1328,6 +1336,7 @@ impl ChatWidget {
         }
         self.refresh_status_line_if_workspace_headline_due();
         self.refresh_thread_usage_if_settlement_due();
+        self.refresh_custom_status_line_if_due();
         self.refresh_terminal_program_status();
     }
 
@@ -2295,6 +2304,7 @@ impl ChatWidget {
 
     pub(crate) fn clear_token_usage(&mut self) {
         self.token_info = None;
+        self.refresh_custom_status_line();
     }
 }
 

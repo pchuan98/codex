@@ -143,6 +143,7 @@ impl StartupDraftPump {
                         && !self.bottom_pane.composer_text().trim().is_empty()
                     {
                         self.submission_pending = true;
+                        crate::startup_recovery::record_confirmation();
                         self.bottom_pane.set_footer_hint_override(Some(vec![
                             ("Waiting for startup".into(), String::new()),
                             ("esc".into(), "cancel".into()),

@@ -1304,6 +1304,9 @@ impl App {
                 self.finish_cloud_account_skills(backend, request_id, result);
             }
             AppEvent::SkillsListLoaded { result, .. } => {
+                if result.is_err() {
+                    self.chat_widget.startup_skills_cwd = None;
+                }
                 self.handle_skills_list_result(
                     result.map_err(|err| color_eyre::eyre::eyre!(err)),
                     "failed to load skills on startup",

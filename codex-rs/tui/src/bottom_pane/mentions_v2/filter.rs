@@ -63,10 +63,10 @@ fn best_tool_match(candidate: &Candidate, filter: &str) -> Option<(Option<Vec<us
 
 fn sort_rows(rows: &mut [SearchResult], filter: &str) {
     let type_order = |mention_type: MentionType| match mention_type {
-        MentionType::Plugin => 0,
-        MentionType::Skill => 1,
-        MentionType::Task => 2,
-        MentionType::File | MentionType::Directory => 3,
+        MentionType::File | MentionType::Directory => 0,
+        MentionType::Plugin => 1,
+        MentionType::Skill => 2,
+        MentionType::Task => 3,
     };
 
     rows.sort_by(|a, b| {

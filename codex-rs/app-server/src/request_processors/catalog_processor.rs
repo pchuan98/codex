@@ -779,11 +779,9 @@ impl CatalogRequestProcessor {
             let hooks_enabled = config.features.enabled(Feature::CodexHooks);
             let plugin_hooks = if hooks_enabled && config.features.enabled(Feature::Plugins) {
                 let plugins_input = config.plugins_config_input();
-                let plugin_outcome = plugins_manager.plugins_for_config(&plugins_input).await;
-                codex_core_plugins::PluginHookLoadOutcome {
-                    hook_sources: plugin_outcome.effective_plugin_hook_sources(),
-                    hook_load_warnings: plugin_outcome.effective_plugin_hook_warnings(),
-                }
+                plugins_manager
+                    .plugin_hooks_for_layer_stack(&config.config_layer_stack, &plugins_input)
+                    .await
             } else {
                 codex_core_plugins::PluginHookLoadOutcome::default()
             };

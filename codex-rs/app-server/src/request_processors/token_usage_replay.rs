@@ -1,4 +1,4 @@
-//! Replays persisted token usage snapshots when a client attaches to an existing thread.
+//! Replays live or restored token usage when a client attaches to an existing thread.
 //!
 //! The message processor decides when replay is allowed and preserves JSON-RPC response
 //! ordering. This module owns notification construction and the attribution rules that
@@ -19,35 +19,100 @@ use codex_app_server_protocol::Turn;
 use codex_app_server_protocol::TurnStatus;
 use codex_core::CodexThread;
 use codex_protocol::ThreadId;
+use codex_protocol::protocol::Event;
 use codex_protocol::protocol::EventMsg;
+use codex_protocol::protocol::TokenUsageInfo;
 use codex_rollout::RolloutItem;
 
 use crate::outgoing_message::ConnectionId;
 use crate::outgoing_message::OutgoingMessageSender;
 
+/// Keeps the usage and its actual turn together for the lifetime of this runtime.
+#[derive(Clone)]
+pub(super) enum TokenUsageSnapshot {
+    Available { turn_id: String, info: TokenUsageInfo },
+    // Absence permits fallback to the initial rollout. Rollback must block that fallback.
+    Invalidated,
+}
+
+impl TokenUsageSnapshot {
+    pub(super) fn from_legacy_rollout(items: &[RolloutItem]) -> Option<Self> {
+        for (index, item) in items.iter().enumerate().rev() {
+            match item.event_msg() {
+                Some(EventMsg::ThreadRolledBack(_)) => return Some(Self::Invalidated),
+                Some(EventMsg::TokenCount(count)) => {
+                    let Some(info) = &count.info else {
+                        continue;
+                    };
+                    // Match the generated turn indices used by thread/read.
+                    let history = super::legacy_api_history_builder(&items[..index]);
+                    return Some(Self::Available {
+                        turn_id: history.active_turn_id()?.to_owned(),
+                        info: info.clone(),
+                    });
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    pub(super) fn remember_restored(self, conversation: &CodexThread) {
+        conversation.thread_extension_data().get_or_init(|| self);
+    }
+}
+
+pub(super) fn observe_token_usage(conversation: &CodexThread, event: &Event) {
+    match &event.msg {
+        EventMsg::TokenCount(count) => {
+            if let Some(info) = &count.info {
+                conversation.thread_extension_data().insert(TokenUsageSnapshot::Available {
+                    turn_id: event.id.clone(),
+                    info: info.clone(),
+                });
+            }
+        }
+        EventMsg::ThreadRolledBack(_) => {
+            conversation
+                .thread_extension_data()
+                .insert(TokenUsageSnapshot::Invalidated);
+        }
+        _ => {}
+    }
+}
+
 /// Sends a restored token usage update to the connection that attached to a thread.
 ///
-/// This is lifecycle replay rather than a model event: the rollout already contains
-/// the original `TokenCount`, and emitting through `send_event` here would duplicate
-/// persisted usage records. Keeping replay connection-scoped also avoids
-/// surprising other subscribers with a historical usage update while they may be
-/// rendering live turn events.
+/// Keeping lifecycle replay connection-scoped avoids duplicate rollout records
+/// and sends the snapshot only to the client that attached.
 pub(super) async fn send_thread_token_usage_update_to_connection(
     outgoing: &Arc<OutgoingMessageSender>,
     connection_id: ConnectionId,
     thread_id: ThreadId,
     conversation: &CodexThread,
-    token_usage_turn_id: String,
+    legacy_fallback_turn_id: Option<String>,
 ) {
-    if token_usage_turn_id.is_empty() {
-        return;
-    }
-    let Some(info) = conversation.token_usage_info().await else {
+    let data = conversation.thread_extension_data();
+    let snapshot = if let Some(snapshot) = data.get::<TokenUsageSnapshot>() {
+        Arc::unwrap_or_clone(snapshot)
+    } else if let Some((turn_id, info)) = conversation.restored_paginated_token_usage() {
+        TokenUsageSnapshot::Available { turn_id, info }
+    } else {
+        let Some(turn_id) = legacy_fallback_turn_id.filter(|turn_id| !turn_id.is_empty()) else {
+            return;
+        };
+        let Some(info) = conversation.token_usage_info().await else {
+            return;
+        };
+        data.get::<TokenUsageSnapshot>()
+            .map_or(TokenUsageSnapshot::Available { turn_id, info }, Arc::unwrap_or_clone)
+    };
+    let TokenUsageSnapshot::Available { turn_id, info } = snapshot else {
         return;
     };
     let notification = ThreadTokenUsageUpdatedNotification {
         thread_id: thread_id.to_string(),
-        turn_id: token_usage_turn_id,
+        turn_id,
         token_usage: ThreadTokenUsage::from(info),
     };
     outgoing

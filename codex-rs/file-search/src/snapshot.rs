@@ -21,6 +21,9 @@ use unicode_segmentation::UnicodeSegmentation;
 
 // A single Nucleo atom returns a u16. Leave room for its full score within each group.
 const NAME_BONUS: u32 = u16::MAX as u32 + 1;
+const COMPACT_PATH_BONUS: u32 = 2 * NAME_BONUS;
+const EXACT_FOLDER_BONUS: u32 = 3 * NAME_BONUS;
+const EXACT_FILE_BONUS: u32 = 4 * NAME_BONUS;
 
 #[derive(Default)]
 pub(super) struct Ranking {
@@ -77,6 +80,10 @@ impl Ranking {
             ));
         }
         let name = &snapshot.pattern().column_pattern(0).atoms[0];
+        // Nucleo has already matched the query as a subsequence. Equal counts of
+        // non-separator characters mean the query omitted only path punctuation.
+        let significant = |c: &char| !matches!(*c, '/' | '\\' | '.' | '-' | '_');
+        let query_len = query.chars().filter(significant).count();
         let deadline = Instant::now() + budget;
         for (matched, item) in ranked[self.next..]
             .iter()
@@ -86,17 +93,27 @@ impl Ranking {
                 IndexedEntry::Ascii { match_type, .. } => *match_type,
                 IndexedEntry::Unicode(entry) => entry.match_type,
             };
-            let basename = basename(item.matcher_columns[0].slice(..));
+            let path = item.matcher_columns[0].slice(..);
+            let basename = basename(path);
             let exact_length = basename.len() == name.needle_text().len();
             let score = match kind {
-                MatchType::File => name.score(basename, matcher).map(|score| {
-                    let bonus = if exact_length {
-                        3 * NAME_BONUS
+                MatchType::File => {
+                    let filename_score = name.score(basename, matcher);
+                    if let Some(score) = filename_score
+                        && exact_length
+                    {
+                        Some(EXACT_FILE_BONUS + u32::from(score))
+                    } else if filename_score.is_none()
+                        && query_len > 0
+                        && path.chars().filter(significant).take(query_len + 1).count() == query_len
+                    {
+                        // A compact full path (devtodomd -> DEV/todo.md) must survive
+                        // the result limit even with many fuzzy filename matches.
+                        Some(COMPACT_PATH_BONUS + matched.score)
                     } else {
-                        NAME_BONUS
-                    };
-                    bonus + u32::from(score)
-                }),
+                        filename_score.map(|score| NAME_BONUS + u32::from(score))
+                    }
+                }
                 // Keep the strongest exact folder. More folders with the same name
                 // compete in path order so they cannot crowd out matching files.
                 MatchType::Directory
@@ -105,7 +122,7 @@ impl Ranking {
                         && name.score(basename, matcher).is_some() =>
                 {
                     self.found_exact_folder = true;
-                    Some(2 * NAME_BONUS + matched.score)
+                    Some(EXACT_FOLDER_BONUS + matched.score)
                 }
                 MatchType::Directory => None,
             }
@@ -133,7 +150,9 @@ impl Ranking {
                         score,
                         idx: ranked[index].idx,
                     },
-                    score >= NAME_BONUS,
+                    // Compact matches include directory characters in their highlights.
+                    score >= EXACT_FOLDER_BONUS
+                        || (NAME_BONUS..COMPACT_PATH_BONUS).contains(&score),
                 )
             });
         Some(collect(

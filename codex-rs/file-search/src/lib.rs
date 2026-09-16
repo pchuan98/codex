@@ -563,9 +563,17 @@ fn matcher_worker(
                     WorkSignal::QueryUpdated(query) => {
                         ranking = None;
                         let append = query.starts_with(&last_query);
+                        // Match native Windows paths for either spelling. Keep the original
+                        // query in snapshots so async consumers can reject outdated replies.
+                        #[cfg(windows)]
+                        let native = query.contains('/').then(|| query.replace('/', "\\"));
+                        #[cfg(windows)]
+                        let pattern = native.as_deref().unwrap_or(&query);
+                        #[cfg(not(windows))]
+                        let pattern = query.as_str();
                         nucleo.pattern.reparse(
                             0,
-                            &query,
+                            pattern,
                             CaseMatching::Ignore,
                             Normalization::Smart,
                             append,

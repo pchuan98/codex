@@ -107,10 +107,8 @@ impl ChatWidget {
     }
 
     pub(crate) fn custom_statusline_enabled(&self) -> bool {
-        // Provider reads use the displayed thread's MCP connection, which native Cloud lacks.
-        self.statusline_feature_enabled
-            && !self.statusline_blocked_by_policy
-            && self.thread_params_mode != crate::ThreadParamsMode::Cloud
+        // The fork uses its fixed status line for coding and the built-in one for Dot.
+        false
     }
 
     fn on_session_configured_with_display_and_fork_parent_title(
@@ -377,10 +375,14 @@ impl ChatWidget {
             }
         }
         self.transcript.committed_turn_response = None;
-        // Local skill discovery depends on the cwd. Cloud replay can reuse the account catalog.
-        self.refresh_skills_for_current_cwd(
-            self.thread_params_mode != crate::ThreadParamsMode::Cloud,
-        );
+        // The startup request already uses force_reload. Do not queue a second synchronous
+        // lookup behind it on first attachment. Other directories still need their own list.
+        let prefetched_cwd = self.startup_skills_cwd.take();
+        if previous_thread_id.is_some() || prefetched_cwd.as_ref() != Some(self.session_cwd()) {
+            self.refresh_skills_for_current_cwd(
+                self.thread_params_mode != crate::ThreadParamsMode::Cloud,
+            );
+        }
         self.refresh_connector_mentions(/*force_refresh*/ false);
         let initial_user_message_pending = self.initial_user_message.is_some();
         self.submit_initial_user_message_if_pending();

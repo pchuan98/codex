@@ -863,14 +863,16 @@ async fn lookup_latest_session_target_with_app_server(
         LatestSessionLookupMode::StateDbOnly,
         LatestSessionLookupMode::ScanAndRepair,
     ] {
-        let response = app_server
-            .discover_threads(latest_session_lookup_params(
-                model_providers.clone(),
-                cwd_filter,
-                include_non_interactive,
-                lookup_mode,
-            ))
-            .await;
+        let mut params = latest_session_lookup_params(
+            model_providers.clone(),
+            cwd_filter,
+            include_non_interactive,
+            lookup_mode,
+        );
+        if matches!(action, resume_picker::SessionPickerAction::Resume) && !uses_remote_workspace {
+            params.current_account_only = false;
+        }
+        let response = app_server.discover_threads(params).await;
         let response = match response {
             Err(_) if lookup_mode == LatestSessionLookupMode::StateDbOnly => continue,
             response => response?,
@@ -1388,6 +1390,7 @@ async fn run_ratatui_app(
     if cli.resume_picker && network_policy.is_none() {
         draw_loading_sessions(&mut tui)?;
     }
+    let connect_started = Instant::now();
     let startup_app_server = startup_draft
         .run_until(
             &mut tui,
@@ -1399,6 +1402,7 @@ async fn run_ratatui_app(
             ),
         )
         .await;
+    tracing::info!(duration_ms = %connect_started.elapsed().as_millis(), "tui startup connection");
     let mut app_server_session = match startup_app_server {
         Ok(Ok(app_server)) => {
             tui.terminal_size_tags = launch_telemetry.record(match &app_server_target {

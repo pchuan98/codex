@@ -54,6 +54,7 @@ fn spawn_startup_thread_start(
                 codex_app_server_client::EnvironmentSelection::Saved(env.id.clone()),
             );
         }
+        let started = Instant::now();
         let result = crate::app_server_session::start_thread_with_request_handle(
             request_handle,
             &local_settings,
@@ -70,6 +71,7 @@ fn spawn_startup_thread_start(
             }
             Ok(started)
         });
+        tracing::info!(duration_ms = %started.elapsed().as_millis(), "tui startup thread");
         app_event_tx.send(AppEvent::StartupThreadStarted {
             backend_id,
             result,

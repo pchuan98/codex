@@ -1407,6 +1407,11 @@ async fn dispatch_cli(
                 );
             }
             let legacy_option_warnings = server_startup.apply(&mut root_config_overrides);
+            if interactive.cpa_provider {
+                root_config_overrides
+                    .raw_overrides
+                    .insert(/*index*/ 0, "model_provider='OpenAI'".to_owned());
+            }
             reject_strict_config_for_app_server_subcommand(strict_config, subcommand.as_ref())?;
             reject_remote_mode_for_app_server_subcommand(
                 root_remote.as_deref(),

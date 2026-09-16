@@ -54,7 +54,10 @@ pub(crate) async fn load_startup_hooks_review_entry(
     request_handle: AppServerRequestHandle,
     cwd: PathBuf,
 ) -> HooksListEntry {
-    match fetch_hooks_list(request_handle, &HooksListTarget::Cwd(cwd.clone())).await {
+    let started = std::time::Instant::now();
+    let result = fetch_hooks_list(request_handle, &HooksListTarget::Cwd(cwd.clone())).await;
+    tracing::info!(duration_ms = %started.elapsed().as_millis(), "tui startup hooks");
+    match result {
         Ok(entry) => entry,
         Err(err) => {
             tracing::warn!("failed to load startup hook review state: {err:#}");

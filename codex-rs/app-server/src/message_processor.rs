@@ -477,7 +477,15 @@ impl MessageProcessor {
             Arc::clone(&config),
             Arc::clone(&thread_manager),
         ));
-        let models_refresh_worker = crate::models_refresh_worker::spawn(&model_catalog);
+        // Embedded clients request the catalog during startup. An unconditional fetch here
+        // holds the explicit provider's refresh lock even when its disk cache is fresh.
+        let models_refresh_worker = if matches!(rpc_transport, AppServerRpcTransport::InProcess)
+            && config.model_provider.model_catalog_url.is_some()
+        {
+            crate::models_refresh_worker::spawn_periodic(&model_catalog)
+        } else {
+            crate::models_refresh_worker::spawn(&model_catalog)
+        };
         let turn_cost_worker = TurnCostWorker::spawn(
             Arc::clone(&config),
             Arc::clone(&auth_manager),

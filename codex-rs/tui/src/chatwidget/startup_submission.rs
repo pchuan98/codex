@@ -104,6 +104,7 @@ impl ChatWidget {
         {
             return;
         }
+        crate::startup_recovery::record_ready(self.input_queue.startup_submission.is_some());
         let Some(confirmed) = self.input_queue.startup_submission.take() else {
             crate::startup_recovery::clear();
             return;

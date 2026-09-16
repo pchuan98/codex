@@ -1,0 +1,7 @@
+/native/
+/.codex-build.lock
+/.codex-restore/
+/dist/
+*.siph/
+/.codex-stage-*/
+__pycache__/

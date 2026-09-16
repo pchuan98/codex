@@ -91,6 +91,15 @@ fn supplied(scope: &clap::ArgMatches, id: &str) -> bool {
 /// Before expansion, the root contains every explicit `-c` exactly once.
 /// Child copies still participate in command-specific precedence during dispatch.
 pub(super) fn expand_flags(cli: &mut MultitoolCli) -> anyhow::Result<()> {
+    // Capture explicit -c usage first. The server applies its own dedicated flags later.
+    if cli.interactive.cpa_provider
+        && !matches!(cli.subcommand, Some(Subcommand::AppServer(_)))
+        && !cli.interactive.shared.override_usage.contains("model_provider")
+    {
+        cli.config_overrides
+            .raw_overrides
+            .push("model_provider='OpenAI'".to_owned());
+    }
     cli.config_overrides
         .raw_overrides
         .extend(cli.feature_toggles.to_overrides()?);

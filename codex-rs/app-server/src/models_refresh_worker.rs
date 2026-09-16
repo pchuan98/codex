@@ -32,15 +32,35 @@ pub(crate) fn spawn(model_catalog: &Arc<ModelCatalog>) -> ModelsRefreshWorker {
     spawn_with_interval(model_catalog, MODELS_REFRESH_INTERVAL)
 }
 
+/// Leave the initial OnlineIfUncached lookup to the client, then refresh normally.
+pub(crate) fn spawn_periodic(model_catalog: &Arc<ModelCatalog>) -> ModelsRefreshWorker {
+    spawn_worker(model_catalog, MODELS_REFRESH_INTERVAL, MODELS_REFRESH_INTERVAL)
+}
+
 fn spawn_with_interval(
     model_catalog: &Arc<ModelCatalog>,
+    refresh_interval: Duration,
+) -> ModelsRefreshWorker {
+    spawn_worker(model_catalog, Duration::ZERO, refresh_interval)
+}
+
+fn spawn_worker(
+    model_catalog: &Arc<ModelCatalog>,
+    initial_delay: Duration,
     refresh_interval: Duration,
 ) -> ModelsRefreshWorker {
     let model_catalog = Arc::downgrade(model_catalog);
     let shutdown = CancellationToken::new();
     let worker_shutdown = shutdown.clone();
     let task = tokio::spawn(async move {
+        let mut delay = initial_delay;
         loop {
+            if !delay.is_zero() {
+                tokio::select! {
+                    _ = worker_shutdown.cancelled() => break,
+                    _ = tokio::time::sleep(delay) => {}
+                }
+            }
             if worker_shutdown.is_cancelled() {
                 break;
             }
@@ -54,12 +74,7 @@ fn spawn_with_interval(
                 // Parser diagnostics can include provider credentials from the source TOML.
                 tracing::warn!(error_kind = ?err.kind(), "model catalog refresh blocked by provider requirements");
             }
-            drop(model_catalog);
-
-            tokio::select! {
-                _ = worker_shutdown.cancelled() => break,
-                _ = tokio::time::sleep(refresh_interval) => {}
-            }
+            delay = refresh_interval;
         }
     });
     ModelsRefreshWorker {
