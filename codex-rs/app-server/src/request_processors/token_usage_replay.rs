@@ -25,6 +25,37 @@ use codex_rollout::RolloutItem;
 use crate::outgoing_message::ConnectionId;
 use crate::outgoing_message::OutgoingMessageSender;
 
+/// Reuses known attribution, falling back to turn metadata only when usage exists.
+/// Never hydrates historical messages or tool output to restore a usage snapshot.
+pub(super) async fn resolve_token_usage_turn_id(
+    store: &dyn codex_thread_store::ThreadStore,
+    thread_id: ThreadId,
+    conversation: &CodexThread,
+    restored: Option<String>,
+) -> Option<String> {
+    if let Some(turn_id) = restored.filter(|turn_id| !turn_id.is_empty()) {
+        return Some(turn_id);
+    }
+    conversation.token_usage_info().await?;
+    match store
+        .list_turns(codex_thread_store::ListTurnsParams {
+            thread_id,
+            include_archived: true,
+            cursor: None,
+            page_size: 1,
+            sort_direction: codex_thread_store::SortDirection::Desc,
+            items_view: codex_thread_store::StoredTurnItemsView::NotLoaded,
+        })
+        .await
+    {
+        Ok(page) => page.turns.into_iter().next().map(|turn| turn.turn_id),
+        Err(error) => {
+            tracing::warn!(%thread_id, %error, "failed to attribute restored token usage");
+            None
+        }
+    }
+}
+
 /// Sends a restored token usage update to the connection that attached to a thread.
 ///
 /// This is lifecycle replay rather than a model event: the rollout already contains
